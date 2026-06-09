@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>10-3 3D錐體透視解剖儀</title>
+    <style>
+        /* iPad 專屬基礎設定：動態高度 100dvh、禁止反白與預設滑動行為 */
+        body { 
+            margin: 0; padding: 0; display: flex; flex-direction: column; 
+            height: 100vh; height: 100dvh; 
+            font-family: 'Helvetica Neue', Arial, 'PingFang TC', 'Heiti TC', sans-serif; 
+            background: #f4f7f6; overflow: hidden;
+            user-select: none; -webkit-user-select: none; touch-action: none;
+        }
+        
+        /* 頂部導覽列 */
+        .nav-bar {
+            background: #2c5282; padding: 15px 20px; color: white; display: flex; 
+            justify-content: center; align-items: center; z-index: 30;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        .nav-title { font-size: 24px; font-weight: bold; letter-spacing: 1px; }
+
+        /* 主工作區 */
+        .main-workspace {
+            display: flex; flex-direction: column; flex-grow: 1; position: relative; overflow: hidden;
+        }
+
+        /* 3D 視窗容器 */
+        .stage-container {
+            flex-grow: 1; position: relative; display: flex; flex-direction: column;
+            background: radial-gradient(circle at center, #edf2f7 0%, #cbd5e0 100%);
+            min-height: 0; 
+        }
+        
+        /* 3D 畫布區 */
+        #canvas-container { 
+            flex-grow: 1; width: 100%; min-height: 0; cursor: grab; 
+        }
+        #canvas-container:active { cursor: grabbing; }
+
+        /* 頂部形體選擇器 */
+        .shape-selector {
+            position: absolute; top: 15px; left: 50%; transform: translateX(-50%);
+            display: flex; gap: 12px; z-index: 10; background: rgba(255,255,255,0.9);
+            padding: 10px 20px; border-radius: 30px; box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+        }
+        .shape-btn {
+            background: #ebf8ff; border: 2px solid #90cdf4; color: #2b6cb0;
+            padding: 8px 18px; font-size: 18px; font-weight: bold; border-radius: 15px;
+            cursor: pointer; touch-action: manipulation; transition: all 0.2s;
+        }
+        .shape-btn.active { background: #3182ce; color: white; border-color: #2b6cb0; transform: scale(1.05); }
+
+        /* 下方操作按鈕面板 */
+        .action-panel-lvl1 {
+            display: flex; gap: 15px; z-index: 20; flex-wrap: wrap; justify-content: center;
+            width: 90%; max-width: 750px; flex-shrink: 0;
+            background: rgba(255, 255, 255, 0.85); padding: 15px 25px; border-radius: 40px;
+            box-shadow: 0 6px 20px rgba(0,0,0,0.08);
+            margin: 10px auto max(20px, env(safe-area-inset-bottom)) auto;
+        }
+        .scan-btn {
+            padding: 12px 24px; font-size: 20px; font-weight: bold; border-radius: 50px;
+            cursor: pointer; border: none; color: white; transition: all 0.2s;
+            box-shadow: 0 5px 8px rgba(0,0,0,0.15); touch-action: manipulation;
+        }
+        .scan-btn:active { transform: translateY(3px); box-shadow: 0 2px 4px rgba(0,0,0,0.15); }
+        .btn-reset { background: #718096; }
+        .btn-vertex { background: #e53e3e; }
+        .btn-edge { background: #dd6b20; }
+        .btn-base { background: #38a169; }
+        .btn-side { background: #3182ce; }
+
+        /* 提示字串 */
+        #instruction-overlay {
+            position: absolute; top: 75px; left: 50%; transform: translateX(-50%);
+            background: rgba(44, 82, 130, 0.9); color: white; padding: 10px 25px;
+            border-radius: 20px; font-size: 18px; font-weight: bold; pointer-events: none;
+            z-index: 40; text-align: center; width: max-content; max-width: 85vw;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.15);
+            transition: opacity 0.2s;
+        }
+        #instruction-overlay:empty {
+            display: none;
+        }
+    </style>
+    <script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
+    <script src="https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+
+    <div class="nav-bar">
+        <div class="nav-title">10-3 錐體的構成要素（透視解剖儀）</div>
+    </div>
+
+    <div class="main-workspace">
+        <div class="stage-container">
+            <div id="instruction-overlay"></div>
+            
+            <div class="shape-selector" id="shape-selector">
+                <button class="shape-btn active" data-shape="3">三角錐</button>
+                <button class="shape-btn" data-shape="4">四角錐</button>
+                <button class="shape-btn" data-shape="5">五角錐</button>
+                <button class="shape-btn" data-shape="6">六角錐</button>
+            </div>
+
+            <div id="canvas-container"></div>
+            
+            <div class="action-panel-lvl1" id="panel-lvl1">
+                <button class="scan-btn btn-reset" id="btn-reset">復原圖形</button>
+                <button class="scan-btn btn-vertex" id="btn-vertex">找頂點</button>
+                <button class="scan-btn btn-edge" id="btn-edge">找邊</button>
+                <button class="scan-btn btn-base" id="btn-base">找底面</button>
+                <button class="scan-btn btn-side" id="btn-side">找側面</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            let activeShapeSides = 3; 
+
+            const container = document.getElementById('canvas-container');
+            const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            container.appendChild(renderer.domElement);
+
+            const scene = new THREE.Scene();
+            const camera = new THREE.PerspectiveCamera(35, container.clientWidth / container.clientHeight, 0.1, 1000);
+            camera.position.set(0, 18, 45);
+
+            const controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true; controls.dampingFactor = 0.05;
+            controls.enablePan = false; controls.minDistance = 20; controls.maxDistance = 80;
+
+            scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.6);
+            dirLight.position.set(20, 40, 20);
+            scene.add(dirLight);
+
+            const resizeObserver = new ResizeObserver(() => {
+                if (container.clientWidth === 0 || container.clientHeight === 0) return;
+                
+                const w = container.clientWidth;
+                const h = container.clientHeight;
+                
+                renderer.setSize(w, h);
+                camera.aspect = w / h;
+                
+                // 平移相機投影中心，避開上方 UI
+                const yOffset = - (h * 0.12); 
+                camera.setViewOffset(w, h, 0, yOffset, w, h);
+                
+                camera.updateProjectionMatrix();
+            });
+            resizeObserver.observe(container);
+
+            let currentShapeGroup = null;
+
+            // 繪製精細的圓柱邊線
+            function createPrecisionEdge(p1, p2) {
+                const dist = p1.distanceTo(p2);
+                const geo = new THREE.CylinderGeometry(0.04, 0.04, dist, 6); 
+                const mat = new THREE.MeshBasicMaterial({ color: 0x2d3748 });
+                const mesh = new THREE.Mesh(geo, mat);
+                mesh.position.copy(p1).lerp(p2, 0.5);
+                mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), p2.clone().sub(p1).normalize());
+                mesh.userData.isEdge = true; 
+                return mesh;
+            }
+
+            // ★ 核心變更：建立教學用「角錐」
+            function buildEducationalPyramid(sides) {
+                const group = new THREE.Group();
+                const radius = 6.5;
+                const height = 12;
+                const halfH = height / 2;
+
+                const grpApexVertex = new THREE.Group();     // 最上面的單一頂點
+                const grpBottomVertices = new THREE.Group(); // 底面的數個頂點
+                const grpSlantedEdges = new THREE.Group();   // 側面的斜邊
+                const grpBottomEdges = new THREE.Group();    // 底面的邊
+                const grpBases = new THREE.Group();          // 底面 (只有1個)
+                const grpSides = new THREE.Group();          // 側面 (三角形)
+
+                const matBase = new THREE.MeshStandardMaterial({ 
+                    color: 0xfbd38d, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 
+                });
+                const matSide = new THREE.MeshStandardMaterial({ 
+                    color: 0x90cdf4, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 
+                });
+                
+                const matVertexApex = new THREE.MeshBasicMaterial({ color: 0xe53e3e });
+                const matVertexBottom = new THREE.MeshBasicMaterial({ color: 0x38a169 });
+                const vGeo = new THREE.SphereGeometry(0.8, 16, 16);
+
+                // 建立錐體的唯一頂點 (Apex)
+                const pApex = new THREE.Vector3(0, halfH, 0);
+                const vApex = new THREE.Mesh(vGeo, matVertexApex);
+                vApex.position.copy(pApex);
+                vApex.visible = false;
+                grpApexVertex.add(vApex);
+
+                const ptsBottom = [];
+                // 計算底面多邊形的頂點，並調整旋轉角度讓形體正面好看
+                const offsetAngle = (sides % 2 === 0) ? Math.PI / sides : 0; 
+                
+                for(let i=0; i<sides; i++) {
+                    const theta = (i * 2 * Math.PI) / sides + offsetAngle;
+                    const x = Math.sin(theta) * radius;
+                    const z = Math.cos(theta) * radius;
+                    
+                    const pBot = new THREE.Vector3(x, -halfH, z);
+                    ptsBottom.push(pBot);
+
+                    const vb = new THREE.Mesh(vGeo, matVertexBottom); 
+                    vb.position.copy(pBot);
+                    vb.visible = false;
+                    grpBottomVertices.add(vb);
+
+                    // 建立從 apex 連接到底部的「斜邊」
+                    grpSlantedEdges.add(createPrecisionEdge(pApex, pBot));
+                }
+
+                const bottomShape = new THREE.Shape();
+                
+                for(let i=0; i<sides; i++) {
+                    const pb1 = ptsBottom[i];
+                    const pb2 = ptsBottom[(i+1)%sides];
+                    
+                    // 建立底部的「邊」
+                    grpBottomEdges.add(createPrecisionEdge(pb1, pb2));
+
+                    // 建立側面的「三角形面」
+                    const sideGeom = new THREE.BufferGeometry().setFromPoints([pApex, pb1, pb2]);
+                    sideGeom.computeVertexNormals();
+                    grpSides.add(new THREE.Mesh(sideGeom, matSide.clone()));
+
+                    // 繪製底面形狀
+                    if(i === 0) { bottomShape.moveTo(pb1.x, pb1.z); }
+                    else { bottomShape.lineTo(pb1.x, pb1.z); }
+                }
+
+                // 建立底部的「多邊形面」
+                const bottomGeom = new THREE.ShapeGeometry(bottomShape);
+                bottomGeom.rotateX(Math.PI/2); 
+                bottomGeom.translate(0, -halfH, 0);
+                grpBases.add(new THREE.Mesh(bottomGeom, matBase.clone()));
+
+                group.add(grpBases, grpSides, grpSlantedEdges, grpBottomEdges, grpApexVertex, grpBottomVertices);
+                
+                // 儲存參照供後續互動使用
+                group.userData = { grpBases, grpSides, grpSlantedEdges, grpBottomEdges, grpApexVertex, grpBottomVertices };
+                return group;
+            }
+
+            function loadShape(sides) {
+                if (currentShapeGroup) scene.remove(currentShapeGroup);
+                activeShapeSides = sides;
+                currentShapeGroup = buildEducationalPyramid(sides);
+                scene.add(currentShapeGroup);
+                
+                currentShapeGroup.scale.set(0.01, 0.01, 0.01);
+                let start = null;
+                function popIn(timestamp) {
+                    if(!start) start = timestamp;
+                    let p = (timestamp - start) / 400;
+                    if(p > 1) p = 1;
+                    const s = p < 0.5 ? 2 * p * p : -1 + (4 - 2 * p) * p; 
+                    currentShapeGroup.scale.set(s,s,s);
+                    if(p < 1) requestAnimationFrame(popIn);
+                }
+                requestAnimationFrame(popIn);
+            }
+
+            function setAllOpacity(group, opacity) {
+                group.children.forEach(c => {
+                    if(c.material) {
+                        if (opacity < 1) {
+                            c.material.transparent = true;
+                            c.material.depthWrite = false; 
+                        } else {
+                            c.material.transparent = false; 
+                            c.material.depthWrite = true;
+                        }
+                        c.material.opacity = opacity;
+                        c.material.needsUpdate = true;
+                    }
+                });
+            }
+            
+            function setEdgesState(group, isHighlight, colorHex = 0x2d3748) {
+                group.children.forEach(c => {
+                    if(c.userData.isEdge) {
+                        c.material.color.setHex(isHighlight ? colorHex : 0x2d3748); 
+                        const sf = isHighlight ? 2.5 : 1.0; 
+                        c.scale.set(sf, 1, sf); 
+                    }
+                });
+            }
+
+            function resetShape() {
+                if(!currentShapeGroup) return;
+                const ud = currentShapeGroup.userData;
+                setAllOpacity(ud.grpBases, 1); 
+                setAllOpacity(ud.grpSides, 1);
+                setEdgesState(ud.grpSlantedEdges, false);
+                setEdgesState(ud.grpBottomEdges, false);
+                ud.grpApexVertex.children.forEach(v => v.visible = false);
+                ud.grpBottomVertices.children.forEach(v => v.visible = false);
+            }
+
+            document.getElementById('btn-reset').addEventListener('pointerdown', () => {
+                resetShape();
+                document.getElementById('instruction-overlay').innerText = ""; 
+            });
+            
+            document.getElementById('btn-vertex').addEventListener('pointerdown', () => {
+                resetShape(); const ud = currentShapeGroup.userData;
+                setAllOpacity(ud.grpBases, 0.3); setAllOpacity(ud.grpSides, 0.3);
+                
+                ud.grpApexVertex.children.forEach(v => v.visible = true);
+                ud.grpBottomVertices.children.forEach(v => v.visible = true);
+                
+                document.getElementById('instruction-overlay').innerText = `頂點：最上方 1 個頂點(紅)、底面 ${activeShapeSides} 個頂點(綠)，共 ${activeShapeSides + 1} 個`;
+            });
+
+            document.getElementById('btn-edge').addEventListener('pointerdown', () => {
+                resetShape(); const ud = currentShapeGroup.userData;
+                setAllOpacity(ud.grpBases, 0.15); setAllOpacity(ud.grpSides, 0.15);
+                
+                setEdgesState(ud.grpSlantedEdges, true, 0x3182ce);  // 藍色斜邊
+                setEdgesState(ud.grpBottomEdges, true, 0x38a169);   // 綠色底邊
+                
+                document.getElementById('instruction-overlay').innerText = `邊：分兩組，側面 ${activeShapeSides} 條(藍)、底面 ${activeShapeSides} 條(綠)，共 ${activeShapeSides * 2} 條`;
+            });
+
+            document.getElementById('btn-base').addEventListener('pointerdown', () => {
+                resetShape(); const ud = currentShapeGroup.userData;
+                setAllOpacity(ud.grpSides, 0.1);
+                document.getElementById('instruction-overlay').innerText = `底面：錐體只有下方 1 個多邊形底面`;
+            });
+
+            document.getElementById('btn-side').addEventListener('pointerdown', () => {
+                resetShape(); const ud = currentShapeGroup.userData;
+                setAllOpacity(ud.grpBases, 0.1);
+                document.getElementById('instruction-overlay').innerText = `側面：旁邊包圍的三角形，共有 ${activeShapeSides} 個`;
+            });
+
+            document.querySelectorAll('.shape-btn').forEach(btn => {
+                btn.addEventListener('pointerdown', (e) => {
+                    document.querySelectorAll('.shape-btn').forEach(b => b.classList.remove('active'));
+                    btn.classList.add('active');
+                    loadShape(parseInt(btn.dataset.shape));
+                    resetShape();
+                    document.getElementById('instruction-overlay').innerText = ""; 
+                });
+            });
+
+            function animate() {
+                controls.update();
+                renderer.render(scene, camera); 
+                requestAnimationFrame(animate); 
+            }
+
+            // 預設載入三角錐
+            loadShape(3);
+            animate();
+        });
+    </script>
+</body>
+</html>
